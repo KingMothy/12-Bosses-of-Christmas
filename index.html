@@ -91,39 +91,6 @@
     opacity: 0.9;
   }
 
-  .mod-login-box {
-    display: none;
-    justify-content: center;
-    align-items: center;
-    gap: 10px;
-    background: rgba(234, 179, 8, 0.08);
-    border: 1px solid rgba(234, 179, 8, 0.4);
-    padding: 10px 16px;
-    border-radius: 10px;
-    margin-bottom: 15px;
-    flex-wrap: wrap;
-  }
-
-  .mod-login-box input {
-    background: var(--bg-color);
-    border: 1px solid var(--border-color);
-    color: var(--text-color);
-    padding: 6px 10px;
-    border-radius: 6px;
-    font-size: 0.9rem;
-    outline: none;
-  }
-
-  .mod-login-box button {
-    background: var(--accent-gold);
-    color: #0f172a;
-    border: none;
-    padding: 7px 14px;
-    border-radius: 6px;
-    font-weight: 700;
-    cursor: pointer;
-  }
-
   .status-pill {
     font-size: 0.85rem;
     padding: 4px 10px;
@@ -379,16 +346,7 @@
     <button onclick="switchParticipant()">View Board</button>
     <span id="mode-badge" class="status-pill">🔒 View-Only Mode</span>
     <span id="sync-status" class="status-pill">Connecting...</span>
-    <button id="toggle-login-btn" class="secondary" style="display:none;" onclick="toggleLoginBox()">Mod Login</button>
     <button id="wom-sync-btn" class="secondary" style="display:none;" onclick="syncWomForActiveParticipant()">Sync WOM KC</button>
-    <button id="logout-btn" class="secondary" style="display:none;" onclick="modLogout()">Log Out</button>
-  </div>
-
-  <div class="mod-login-box" id="mod-login-box">
-    <input type="email" id="mod-email" placeholder="Mod email">
-    <input type="password" id="mod-password" placeholder="Password">
-    <button onclick="modLogin()">Sign In</button>
-    <span id="login-error" style="color:#ef4444; font-size:0.85rem;"></span>
   </div>
 
   <div class="scoreboard">
@@ -406,8 +364,367 @@
 <script type="module">
   import { initializeApp } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-app.js";
   import { getDatabase, ref, set, onValue } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-database.js";
-  import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-auth.js";
 
   const firebaseConfig = {
     apiKey: "AIzaSyDu50hE1fkr1_srk1JBjtzXNv9HebjDwe4",
-    authDomain: "bosses-of-christmas.
+    authDomain: "bosses-of-christmas.firebaseapp.com",
+    databaseURL: "https://bosses-of-christmas-default-rtdb.firebaseio.com",
+    projectId: "bosses-of-christmas",
+    storageBucket: "bosses-of-christmas.firebasestorage.app",
+    messagingSenderId: "1003215290331",
+    appId: "1:1003215290331:web:ef9d50d0aba1ecf49ab1fe"
+  };
+
+  // URL parameter unlocks Mod Edit Mode on the client
+  const urlParams = new URLSearchParams(window.location.search);
+  const modKey = (urlParams.get("mod") || "").trim();
+  const isModMode = modKey.length > 0;
+
+  const modeBadge = document.getElementById("mode-badge");
+  const womBtn = document.getElementById("wom-sync-btn");
+  if (isModMode) {
+    modeBadge.innerText = "🛠️ Mod Edit Mode";
+    modeBadge.classList.add("mod");
+    if (womBtn) womBtn.style.display = "inline-block";
+  }
+
+  const TILE_CLEAR_BONUS_PTS = 10;
+  const WOM_COMPETITION_ID = 171727;
+  const WOM_TEAM_NAME = "Solo Bingo";
+
+  const BOSS_WOM_METRICS = {
+    0: { mode: "single", metric: "giant_mole", threshold: 50 },
+    1: { mode: "single", metric: "king_black_dragon", threshold: 50 },
+    2: { mode: "single", metric: "sarachnis", threshold: 50 },
+    3: { mode: "jad_zuk", jadThreshold: 12, zukThreshold: 2 },
+    4: { mode: "single", metric: "kalphite_queen", threshold: 50 },
+    5: { mode: "single", metric: "zulrah", threshold: 50 },
+    6: { mode: "single", metric: "vorkath", threshold: 50 },
+    7: { mode: "sum", metrics: ["the_gauntlet", "the_corrupted_gauntlet"], threshold: 50 },
+    8: { mode: "single", metric: "general_graardor", threshold: 50 },
+    9: { mode: "single", metric: "the_hueycoatl", threshold: 50 },
+    10: { mode: "single", metric: "phantom_muspah", threshold: 50 },
+    11: { mode: "single", metric: "corporeal_beast", threshold: 50 }
+  };
+
+  const bossData = [
+    { name: "Giant Mole", kcTarget: 50, kcPts: 2, items: [{ name: "Baby mole (Pet)", pts: 4 }] },
+    { name: "King Black Dragon", kcTarget: 50, kcPts: 2, items: [{ name: "Draconic visage", pts: 3 }, { name: "Dragon Pickaxe", pts: 3 }, { name: "KBD Heads", pts: 3 }, { name: "Prince black dragon (Pet)", pts: 4 }] },
+    { name: "Sarachnis", kcTarget: 50, kcPts: 2, items: [{ name: "Sarachnis cudgel", pts: 3 }, { name: "Jar of Eyes", pts: 3 }, { name: "Sraracha (Pet)", pts: 4 }] },
+    { name: "TzTok-Jad / TzKal-Zuk", kcTarget: "12 Jad / 2 Zuk", kcPts: 2, items: [{ name: "Fire / Infernal cape", pts: 3 }, { name: "Jad / Zuk (Pet)", pts: 4 }] },
+    { name: "Kalphite Queen", kcTarget: 50, kcPts: 2, items: [{ name: "Dragon chain", pts: 3 }, { name: "Dragon 2h", pts: 3 }, { name: "Kq Head", pts: 3 }, { name: "Jar of Sand", pts: 3 }, { name: "Kalphite princess (Pet)", pts: 4 }] },
+    { name: "Zulrah", kcTarget: 50, kcPts: 2, items: [{ name: "Magic Fang", pts: 3 }, { name: "Tanzanite Fang", pts: 3 }, { name: "Serpentine Visage", pts: 3 }, { name: "Onyx", pts: 3 }, { name: "Tanzanite Mutagen", pts: 3 }, { name: "Magma Mutagen", pts: 3 }, { name: "Pet snakeling (Pet)", pts: 4 }] },
+    { name: "Vorkath", kcTarget: 50, kcPts: 2, items: [{ name: "Vorkath's Head", pts: 3 }, { name: "Skeletal Visage", pts: 3 }, { name: "Jar of Decay", pts: 3 }, { name: "Dragonbone Necklace", pts: 3 }, { name: "Vorki (Pet)", pts: 4 }] },
+    { name: "The Gauntlet (Or Corrupted)", kcTarget: 50, kcPts: 2, items: [{ name: "Enhanced Crystal Weapon Seed", pts: 3 }, { name: "Crystal Weapon Seed", pts: 3 }, { name: "Crystal Armour Seed", pts: 3 }, { name: "Youngllef (Pet)", pts: 4 }] },
+    { name: "General Graardor", kcTarget: 50, kcPts: 2, items: [{ name: "Bandos Chestplate", pts: 3 }, { name: "Bandos Tassets", pts: 3 }, { name: "Bandos Boots", pts: 3 }, { name: "Bandos Hilt", pts: 3 }, { name: "Pet general graardor", pts: 4 }] },
+    { name: "The Hueycoatl", kcTarget: 50, kcPts: 2, items: [{ name: "Hueycoatl Hide", pts: 3 }, { name: "Dragon Hunter Wand", pts: 3 }, { name: "Tome of Earth", pts: 3 }, { name: "Huberte (Pet)", pts: 4 }] },
+    { name: "Phantom Muspah", kcTarget: 50, kcPts: 2, items: [{ name: "Venator shard", pts: 3 }, { name: "Ancient Icon", pts: 3 }, { name: "Muphin (Pet)", pts: 4 }] },
+    { name: "Corporeal Beast", kcTarget: 50, kcPts: 2, items: [{ name: "Elysian ", pts: 3 }, { name: "Spectral ", pts: 3 }, { name: "Arcane Sigil", pts: 3 }, { name: "Spirit shield", pts: 3 }, { name: "Holy Elixer", pts: 3 }, { name: "Jar of Spirits", pts: 3 }, { name: "Pet dark core (Pet)", pts: 4 }] }
+  ];
+
+  let db = null;
+  let allParticipantsData = {};
+
+  try {
+    const app = initializeApp(firebaseConfig);
+    db = getDatabase(app);
+    const statusEl = document.getElementById("sync-status");
+    statusEl.innerText = "🟢 Live Cloud Sync";
+    statusEl.classList.add("live");
+
+    const participantsRef = ref(db, "christmas_bingo_2026/participants");
+    onValue(participantsRef, (snapshot) => {
+      allParticipantsData = snapshot.val() || {};
+      renderLeaderboard();
+      applyCurrentParticipantState();
+    });
+  } catch (err) {
+    console.error("Firebase init failed:", err);
+    document.getElementById("sync-status").innerText = "⚠️ Sync Error";
+  }
+
+  function sanitizeKey(name) {
+    return (name.trim() || "DefaultParticipant").toLowerCase().replace(/[.#$\[\]/\s]+/g, "_");
+  }
+
+  function getDisplayName() {
+    return document.getElementById("team-input").value.trim() || "DefaultParticipant";
+  }
+
+  function renderLeaderboard() {
+    const box = document.getElementById("leaderboard-box");
+    const list = document.getElementById("leaderboard-list");
+    const entries = Object.values(allParticipantsData);
+    if (entries.length === 0) {
+      box.style.display = "none";
+      return;
+    }
+    box.style.display = "block";
+    entries.sort((a, b) => (b.score || 0) - (a.score || 0));
+    list.innerHTML = "";
+    entries.forEach((entry, idx) => {
+      const chip = document.createElement("div");
+      chip.className = "lb-chip";
+      const medal = idx === 0 ? "🥇 " : idx === 1 ? "🥈 " : idx === 2 ? "🥉 " : "";
+      chip.innerHTML = `${medal}${entry.displayName}<strong>${entry.score || 0} pts</strong>`;
+      chip.onclick = () => {
+        document.getElementById("team-input").value = entry.displayName;
+        window.switchParticipant();
+      };
+      list.appendChild(chip);
+    });
+  }
+
+  function renderBoard() {
+    const board = document.getElementById("bingo-board");
+    board.innerHTML = "";
+    const disabledAttr = isModMode ? "" : "disabled";
+
+    bossData.forEach((boss, bossIndex) => {
+      const card = document.createElement("div");
+      card.className = "boss-card";
+      card.id = `card-${bossIndex}`;
+
+      let html = `
+        <div class="boss-header">
+          <span class="boss-title">${boss.name}</span>
+          <span class="boss-points-badge" id="badge-${bossIndex}">0 pts</span>
+        </div>
+        <div class="tile-clear-banner" id="banner-${bossIndex}">✨ Tile Fully Cleared (+${TILE_CLEAR_BONUS_PTS} Bonus Pts)! ✨</div>
+        <div>
+          <div class="section-label">Kill Count Target</div>
+          <div class="kc-section">
+            <span class="kc-info">Target: <strong>${boss.kcTarget}</strong> (+${boss.kcPts} pts)</span>
+            <input type="checkbox" id="kc-${bossIndex}" ${disabledAttr}>
+          </div>
+        </div>
+        <div>
+          <div class="section-label">Uniques & Pets</div>
+          <div class="uniques-list">
+      `;
+
+      boss.items.forEach((item, itemIndex) => {
+        html += `
+          <div class="item-row">
+            <div class="item-info">
+              <span>${item.name}</span>
+              <span class="item-pts">(+${item.pts} pts)</span>
+            </div>
+            <input type="checkbox" id="item-${bossIndex}-${itemIndex}" ${disabledAttr}>
+          </div>
+        `;
+      });
+
+      html += `</div></div>`;
+      card.innerHTML = html;
+      board.appendChild(card);
+
+      if (isModMode) {
+        document.getElementById(`kc-${bossIndex}`).addEventListener("change", saveAndScore);
+        boss.items.forEach((_, itemIndex) => {
+          document.getElementById(`item-${bossIndex}-${itemIndex}`).addEventListener("change", saveAndScore);
+        });
+      }
+    });
+
+    applyCurrentParticipantState();
+  }
+
+  function saveAndScore() {
+    if (!isModMode) return;
+
+    const state = {};
+    bossData.forEach((boss, bossIndex) => {
+      state[`kc-${bossIndex}`] = document.getElementById(`kc-${bossIndex}`).checked;
+      boss.items.forEach((item, itemIndex) => {
+        state[`item-${bossIndex}-${itemIndex}`] = document.getElementById(`item-${bossIndex}-${itemIndex}`).checked;
+      });
+    });
+
+    const totalScore = calculateScore();
+    const key = sanitizeKey(getDisplayName());
+    const displayName = getDisplayName();
+
+    if (db) {
+      set(ref(db, `christmas_bingo_2026/participants/${key}`), {
+        displayName: displayName,
+        score: totalScore,
+        checks: state,
+        modKey: modKey,
+        updatedAt: Date.now()
+      }).catch((err) => {
+        console.error("Firebase write failed:", err);
+        const statusEl = document.getElementById("sync-status");
+        statusEl.innerText = "⚠️ Cloud Save Rejected";
+        statusEl.classList.remove("live");
+      });
+    }
+  }
+
+  function applyCurrentParticipantState() {
+    const displayName = getDisplayName();
+    const key = sanitizeKey(displayName);
+    document.getElementById("current-team-display").innerText = displayName;
+
+    let state = null;
+    if (db && allParticipantsData[key]) {
+      state = allParticipantsData[key].checks || {};
+    }
+
+    bossData.forEach((boss, bossIndex) => {
+      const kcEl = document.getElementById(`kc-${bossIndex}`);
+      if (kcEl) kcEl.checked = !!(state && state[`kc-${bossIndex}`]);
+      boss.items.forEach((item, itemIndex) => {
+        const el = document.getElementById(`item-${bossIndex}-${itemIndex}`);
+        if (el) el.checked = !!(state && state[`item-${bossIndex}-${itemIndex}`]);
+      });
+    });
+
+    calculateScore();
+  }
+
+  function calculateScore() {
+    let totalScore = 0;
+
+    bossData.forEach((boss, bossIndex) => {
+      let cardScore = 0;
+      const totalCheckboxesOnTile = 1 + boss.items.length;
+      let checkedCount = 0;
+
+      const kcEl = document.getElementById(`kc-${bossIndex}`);
+      if (kcEl && kcEl.checked) {
+        cardScore += boss.kcPts;
+        checkedCount++;
+      }
+
+      boss.items.forEach((item, itemIndex) => {
+        const el = document.getElementById(`item-${bossIndex}-${itemIndex}`);
+        if (el && el.checked) {
+          cardScore += item.pts;
+          checkedCount++;
+        }
+      });
+
+      const card = document.getElementById(`card-${bossIndex}`);
+      if (card) {
+        if (checkedCount === totalCheckboxesOnTile) {
+          cardScore += TILE_CLEAR_BONUS_PTS;
+          card.classList.add("card-complete");
+        } else {
+          card.classList.remove("card-complete");
+        }
+        if (checkedCount > 0) {
+          card.classList.add("completed-card");
+        } else {
+          card.classList.remove("completed-card");
+        }
+      }
+
+      totalScore += cardScore;
+      const badge = document.getElementById(`badge-${bossIndex}`);
+      if (badge) badge.innerText = `${cardScore} pts`;
+    });
+
+    document.getElementById("total-score").innerText = totalScore;
+    return totalScore;
+  }
+
+  async function fetchWomCompetition() {
+    const res = await fetch(`https://api.wiseoldman.net/v2/competitions/${WOM_COMPETITION_ID}`);
+    if (!res.ok) throw new Error(`WOM API returned ${res.status}`);
+    return res.json();
+  }
+
+  async function fetchPlayerGains(username, metric) {
+    const encoded = encodeURIComponent(username.trim());
+    const url = `https://api.wiseoldman.net/v2/players/${encoded}/gains?metric=${metric}`;
+    const res = await fetch(url);
+    if (!res.ok) return 0;
+    const data = await res.json();
+    return Number(data?.data?.gains?.kills ?? data?.gains ?? 0) || 0;
+  }
+
+  window.syncWomForActiveParticipant = async function() {
+    if (!isModMode || !db) return;
+
+    const statusEl = document.getElementById("sync-status");
+    const displayName = getDisplayName();
+    const key = sanitizeKey(displayName);
+    const existingChecks = { ...(allParticipantsData[key]?.checks || {}) };
+
+    if (womBtn) {
+      womBtn.disabled = true;
+      womBtn.innerText = "Syncing WOM...";
+    }
+
+    try {
+      const comp = await fetchWomCompetition();
+      const roster = Array.isArray(comp.participations) ? comp.participations : [];
+      const matched = roster.find(p =>
+        (p.player?.username || "").toLowerCase() === displayName.toLowerCase() &&
+        (!p.teamName || p.teamName.toLowerCase() === WOM_TEAM_NAME.toLowerCase())
+      );
+
+      for (const [idxStr, cfg] of Object.entries(BOSS_WOM_METRICS)) {
+        const bossIndex = Number(idxStr);
+        let metTarget = false;
+
+        if (cfg.mode === "single") {
+          const gained = matched?.progress?.gained ?? await fetchPlayerGains(displayName, cfg.metric);
+          metTarget = gained >= cfg.threshold;
+        } else if (cfg.mode === "sum") {
+          const a = await fetchPlayerGains(displayName, cfg.metrics[0]);
+          const b = await fetchPlayerGains(displayName, cfg.metrics[1]);
+          metTarget = (a + b) >= cfg.threshold;
+        } else if (cfg.mode === "jad_zuk") {
+          const jad = await fetchPlayerGains(displayName, "tztok_jad");
+          const zuk = await fetchPlayerGains(displayName, "tzkal_zuk");
+          metTarget = jad >= cfg.jadThreshold || zuk >= cfg.zukThreshold;
+        }
+
+        if (metTarget) {
+          existingChecks[`kc-${bossIndex}`] = true;
+        }
+      }
+
+      bossData.forEach((boss, bossIndex) => {
+        const kcEl = document.getElementById(`kc-${bossIndex}`);
+        if (kcEl) kcEl.checked = Boolean(existingChecks[`kc-${bossIndex}`]);
+      });
+
+      const totalScore = calculateScore();
+      await set(ref(db, `christmas_bingo_2026/participants/${key}`), {
+        displayName,
+        score: totalScore,
+        checks: existingChecks,
+        modKey: modKey,
+        updatedAt: Date.now()
+      });
+
+      if (statusEl) {
+        statusEl.innerText = "🟢 WOM Synced";
+        statusEl.classList.add("live");
+      }
+    } catch (err) {
+      console.error("WOM sync failed:", err);
+      if (statusEl) {
+        statusEl.innerText = "⚠️ WOM Sync Failed";
+        statusEl.classList.remove("live");
+      }
+    } finally {
+      if (womBtn) {
+        womBtn.disabled = false;
+        womBtn.innerText = "Sync WOM KC";
+      }
+    }
+  };
+
+  window.switchParticipant = function() {
+    applyCurrentParticipantState();
+  };
+
+  renderBoard();
+</script>
+
+</body>
+</html>
