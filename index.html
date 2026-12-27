@@ -368,10 +368,10 @@
     appId: "1:1003215290331:web:ef9d50d0aba1ecf49ab1fe"
   };
 
-  // Check URL for ?mod=YOUR_SECRET_CODE
+  // URL parameter unlocks Mod Edit Mode on the client
   const urlParams = new URLSearchParams(window.location.search);
-  const modKey = urlParams.get("mod");
-  const isModMode = Boolean(modKey && modKey.trim().length > 0);
+  const modKey = (urlParams.get("mod") || "").trim();
+  const isModMode = modKey.length > 0;
 
   const modeBadge = document.getElementById("mode-badge");
   if (isModMode) {
@@ -646,11 +646,13 @@
         displayName: displayName,
         score: totalScore,
         checks: state,
-        modKey: modKey.trim(),
+        modKey: modKey,
         updatedAt: Date.now()
       }).catch((err) => {
         console.error("Firebase write failed:", err);
-        alert("Save blocked! Check that your ?mod= password matches your Firebase Rules.");
+        const statusEl = document.getElementById("sync-status");
+        statusEl.innerText = "⚠️ Cloud Save Rejected";
+        statusEl.classList.remove("live");
       });
     }
   }
