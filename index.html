@@ -431,6 +431,7 @@
   let db = null;
   let allParticipantsData = {};
   const sheetKC = Array.from({ length: bossData.length }, () => ({}));
+  let sheetLoadedOnce = false;
 
   try {
     const app = initializeApp(firebaseConfig);
@@ -443,7 +444,7 @@
     onValue(participantsRef, (snapshot) => {
       allParticipantsData = snapshot.val() || {};
       renderLeaderboard();
-      applyCurrentParticipantState();
+      applyCurrentParticipantState(sheetLoadedOnce);
     });
   } catch (err) {
     console.error("Firebase init failed:", err);
@@ -521,6 +522,7 @@
     }));
 
     if (loadedTabs > 0) {
+      sheetLoadedOnce = true;
       sheetStatus.innerText = `🟢 Sheet Synced (${loadedTabs}/12 tabs)`;
       sheetStatus.classList.add("live");
       applyCurrentParticipantState(true);
@@ -645,19 +647,18 @@
     const normRsn = normalizeRsn(displayName);
     document.getElementById("current-team-display").innerText = displayName;
 
-    let state = null;
-    if (db && allParticipantsData[key]) {
-      state = allParticipantsData[key].checks || {};
-    }
+    const existingEntry = (db && allParticipantsData[key]) ? allParticipantsData[key] : null;
+    const state = existingEntry?.checks || {};
+    const savedScore = Number(existingEntry?.score ?? 0);
 
     let changedBySheet = false;
 
     bossData.forEach((boss, bossIndex) => {
       const kcEl = document.getElementById(`kc-${bossIndex}`);
       const liveEl = document.getElementById(`kc-live-${bossIndex}`);
-      const savedChecked = !!(state && state[`kc-${bossIndex}`]);
+      const savedChecked = Boolean(state[`kc-${bossIndex}`]);
 
-      const gained = sheetKC[bossIndex][normRsn];
+      const gained = sheetKC[bossIndex]?.[normRsn];
       const cfg = SHEET_BOSS_MAP[bossIndex];
       const hasSheetVal = typeof gained === "number";
 
@@ -668,18 +669,18 @@
       const metSheetTarget = hasSheetVal && gained >= cfg.threshold;
       const shouldBeChecked = savedChecked || metSheetTarget;
 
-      if (metSheetTarget && !savedChecked) changedBySheet = true;
+      if (shouldBeChecked !== savedChecked) changedBySheet = true;
       if (kcEl) kcEl.checked = shouldBeChecked;
 
       boss.items.forEach((item, itemIndex) => {
         const el = document.getElementById(`item-${bossIndex}-${itemIndex}`);
-        if (el) el.checked = !!(state && state[`item-${bossIndex}-${itemIndex}`]);
+        if (el) el.checked = Boolean(state[`item-${bossIndex}-${itemIndex}`]);
       });
     });
 
-    calculateScore();
+    const computedScore = calculateScore();
 
-    if (autoSaveIfChanged && changedBySheet && isModMode) {
+    if (isModMode && (changedBySheet || (autoSaveIfChanged && computedScore !== savedScore))) {
       saveAndScore();
     }
   }
@@ -731,7 +732,7 @@
   }
 
   window.switchParticipant = function() {
-    applyCurrentParticipantState();
+    applyCurrentParticipantState(sheetLoadedOnce);
   };
 
   renderBoard();
